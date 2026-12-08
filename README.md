@@ -65,6 +65,9 @@ curl -s -X POST "http://127.0.0.1:3456/clickSafe?target=$(cat _tid.txt)" -d 'but
 | 查今日额度与时段 | `node scripts/pacing.mjs check --today 90` |
 | 批量打招呼（先演练） | `node scripts/greet-batch.mjs --plan <名单.json> --dry` |
 | 批量打招呼（正式） | `node scripts/greet-batch.mjs --plan <名单.json> --touch <记录.json> --commit` |
+| 开工前体检（换网/模板） | `node scripts/env-guard.mjs`（`--strict` 有问题就退出 4，`--reset` 更新基线） |
+| 导出今日计划（发之前看） | `node scripts/plan-export.mjs --in <筛人结果.json> --out 今日计划.md` |
+| 收工对账（日志 vs 平台） | `node scripts/reconcile.mjs --results <结果.json> --verify <核验.json> --out 对账.md --strict` |
 
 ---
 
@@ -90,6 +93,9 @@ boss-hr-outreach-safe/
 │   ├── risk-check.mjs          # 风控自检
 │   ├── slim-profile.mjs        # 副本 profile 瘦身
 │   ├── find-url.mjs            # 本地书签/历史检索
+│   ├── env-guard.mjs           # 开工前体检：环境指纹 + 动作模板自检（只读）
+│   ├── plan-export.mjs         # 把筛人结果导出成一页纸（发之前人扫一眼）
+│   ├── reconcile.mjs           # 收工对账：脚本声称 vs 平台核验
 │   └── match-site.mjs          # 站点经验匹配
 ├── references/
 │   ├── environment-setup.md    # ★ 环境与部署（新机器必读）
@@ -133,7 +139,56 @@ boss-hr-outreach-safe/
 
 ---
 
-## 六、MCP 用法（可选）
+## 六、开工前体检 / 收工对账（建议接进日常）
+
+三个脚本，**全部只读**：不点页面、不动登录态、不改任何既有结果文件，也不改变节奏与判据。
+
+### 1. 开工前：环境体检（挡住"换网被踢"）
+
+```bash
+node scripts/env-guard.mjs            # 只告警，不影响开工
+node scripts/env-guard.mjs --strict   # 环境变了 / 模板有问题 → 退出 4，可当门禁
+node scripts/env-guard.mjs --reset    # 确认当前环境无误，把它设为新基线
+```
+
+只看**本机特征**：活动网卡的 MAC + /24 网段、WiFi 的 SSID / BSSID、代理开关状态。
+**不查公网 IP、不外呼任何服务。** 与上次基线比对：
+
+- **变了就提醒**：平台把「账号 + 设备 + 网络」当一组凭据，换网开工等于让账号从另一套环境进来。
+- **变了不会自动覆盖基线**——提醒会一直留着，直到你确认后 `--reset`。这点是刻意的。
+
+顺手把 `templates/actions/*.json` 的结构过一遍：缺 `{id}` 占位、成功判据为空、两个按钮用了同一个选择器——
+这类"跑到第 N 个人才发现"的问题，在开工前就报出来。
+
+### 2. 发之前：导出今日计划，人扫一眼
+
+```bash
+node scripts/plan-export.mjs --in screen.json --out 今日计划.md
+```
+
+一页纸：谁、多少分、命中什么技能、期望薪资、预计跑多久，以及**被挡掉的原因归类**。
+次数最多的那一类，通常就是当天最该调的阈值。空名单时它会明确劝你别为了凑额度放宽标准。
+
+### 3. 收工后：对账（别信自己的日志）
+
+```bash
+node scripts/verify-greets.mjs --plan <结果.json> --out verify.json
+node scripts/reconcile.mjs --results <结果.json> --verify verify.json --out 对账.md --strict
+```
+
+输出四类：**一致 / 假成功 / 漏报 / 未核实**。
+
+| 分类 | 含义 | 为什么要单列 |
+|---|---|---|
+| 假成功 | 脚本说发了，平台说没发 | 会让人以为任务完成了（2026-10-09 那次 7 vs 2） |
+| 漏报 | 平台说发了，脚本没记成成功 | 重跑会造成第二次触达 |
+| 未核实 | 卡片已不在 / 帧缺失 / 读取失败 | 既不能算成功也不能算失败，要人工核 |
+
+`--strict` 时出现假成功或漏报 → 退出 3。**脚本日志里的 ✅ 一律不作数，以这份对账为准。**
+
+---
+
+## 七、MCP 用法（可选）
 
 本仓库附带一个**薄壳 MCP 子包**（`mcp/`），把上面的引擎能力暴露成 12 个 `boss_` 工具 + Resources + Prompts，
 供 Claude / 任意 MCP 客户端直接驱动「日 150 触达」闭环（无需 `npm install`，引擎 `scripts/` 一行不改）。
